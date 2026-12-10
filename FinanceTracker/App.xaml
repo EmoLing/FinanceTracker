@@ -3,6 +3,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
+        <!-- Конвертеры -->
+        <vm:NonEmptyToVisibilityConverter x:Key="NonEmptyToVisibility"
+                                          xmlns:vm="clr-namespace:FinanceTracker"/>
+
         <!-- Общие стили -->
         <SolidColorBrush x:Key="AccentBrush" Color="#2F5B8F"/>
         <SolidColorBrush x:Key="IncomeBrush" Color="#1B7E33"/>

@@ -1,39 +1,95 @@
+using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Collections.ObjectModel;
 using System.Windows.Data;
 
 namespace FinanceTracker;
 
-/// <summary>Основная ViewModel приложения: список операций, пересчёт остатков, фильтры, сохранение.</summary>
+/// <summary>Элемент списка периодов (годоведение приходов/расходов).</summary>
+public sealed class PeriodItem : ObservableObject
+{
+    public long Id { get; init; }
+
+    private int _year;
+    public int Year
+    {
+        get => _year;
+        set
+        {
+            if (SetProperty(ref _year, value))
+                OnPropertyChanged(nameof(Header));
+        }
+    }
+
+    private string _title = string.Empty;
+    public string Title
+    {
+        get => _title;
+        set
+        {
+            if (SetProperty(ref _title, value))
+                OnPropertyChanged(nameof(Header));
+        }
+    }
+
+    /// <summary>Ставка налога периода, например 0.05 = 5%.</summary>
+    public decimal TaxRate { get; set; } = Transaction.DefaultTaxRate;
+
+    public decimal OpeningBalance { get; set; }
+
+    public string Header => string.IsNullOrWhiteSpace(Title) ? $"{Year}" : $"{Year} — {Title}";
+}
+
+/// <summary>Элемент справочника фирм.</summary>
+public sealed class FirmItem : ObservableObject
+{
+    public long Id { get; init; }
+
+    private string _name = string.Empty;
+    public string Name
+    {
+        get => _name;
+        set => SetProperty(ref _name, value ?? string.Empty);
+    }
+
+    private string _description = string.Empty;
+    public string Description
+    {
+        get => _description;
+        set => SetProperty(ref _description, value ?? string.Empty);
+    }
+}
+
+/// <summary>Основная ViewModel приложения: периоды, операции, справочник фирм, SQLite-хранилище.</summary>
 public class MainViewModel : ObservableObject
 {
+    private readonly Database _db = new();
     private readonly ObservableCollection<Transaction> _transactions = new();
-    private readonly ObservableCollection<string> _firms = new();
     private DateTime? _filterFrom;
     private DateTime? _filterTo;
     private string _searchText = string.Empty;
-    private string _newFirmName = string.Empty;
-    private string? _selectedFirm;
-    private decimal _openingBalance;
     private bool _isDirty;
+    private bool _loading;
+
+    // поля периодов
+    private int _newPeriodYear = DateTime.Today.Year;
+    private string _newPeriodTitle = string.Empty;
+    private decimal _newPeriodTaxPercent = Transaction.DefaultTaxRate * 100m;
+    private decimal _newPeriodOpeningBalance;
+
+    // поля фирм
+    private string _newFirmName = string.Empty;
+    private FirmItem? _selectedFirm;
 
     public MainViewModel()
     {
         _transactions.CollectionChanged += TransactionsOnCollectionChanged;
-        _firms.CollectionChanged += (_, _) =>
-        {
-            OnPropertyChanged(nameof(HasFirms));
-            SaveFirms();
-        };
 
         FilteredTransactions = CollectionViewSource.GetDefaultView(_transactions);
         FilteredTransactions.Filter = obj => MatchesFilter((Transaction)obj);
-
-        LoadFirms();
 
         AddCommand = new RelayCommand(AddTransaction);
         DuplicateCommand = new RelayCommand<object>(DuplicateSelected, () => SelectedTransaction != null);
@@ -41,8 +97,269 @@ public class MainViewModel : ObservableObject
         ClearFiltersCommand = new RelayCommand(ClearFilters);
         SaveCsvCommand = new RelayCommand(() => ExportCsv(true));
         RecalculateCommand = new RelayCommand(RecalculateBalances);
+
+        CreatePeriodCommand = new RelayCommand(CreatePeriod);
+        OpenPeriodCommand = new RelayCommand<object>(
+            _ => { if (SelectedPeriodRow != null) OpenPeriod(SelectedPeriodRow); },
+            () => SelectedPeriodRow != null);
+        DeletePeriodCommand = new RelayCommand<object>(DeleteSelectedPeriod, () => SelectedPeriodRow != null);
+
         AddFirmCommand = new RelayCommand(AddFirm);
+        UpdateFirmCommand = new RelayCommand(UpdateFirm);
         RemoveFirmCommand = new RelayCommand<object>(RemoveSelectedFirm, () => SelectedFirm != null);
+
+        LoadFirms();
+        LoadPeriods();
+    }
+
+    // ---------- Периоды ----------
+
+    public ObservableCollection<PeriodItem> Periods { get; } = new();
+
+    /// <summary>Выбранный период в списке на стартовой вкладке.</summary>
+    public PeriodItem? SelectedPeriodRow
+    {
+        get => _selectedPeriodRow;
+        set => SetProperty(ref _selectedPeriodRow, value);
+    }
+    private PeriodItem? _selectedPeriodRow;
+
+    public int NewPeriodYear
+    {
+        get => _newPeriodYear;
+        set => SetProperty(ref _newPeriodYear, value);
+    }
+
+    public string NewPeriodTitle
+    {
+        get => _newPeriodTitle;
+        set => SetProperty(ref _newPeriodTitle, value ?? string.Empty);
+    }
+
+    /// <summary>Ставка налога в процентах для нового периода (по умолчанию 5).</summary>
+    public decimal NewPeriodTaxPercent
+    {
+        get => _newPeriodTaxPercent;
+        set => SetProperty(ref _newPeriodTaxPercent, value);
+    }
+
+    public decimal NewPeriodOpeningBalance
+    {
+        get => _newPeriodOpeningBalance;
+        set => SetProperty(ref _newPeriodOpeningBalance, value);
+    }
+
+    /// <summary>Текущий открытый период (null — период не выбран).</summary>
+    public PeriodItem? CurrentPeriod
+    {
+        get => _currentPeriod;
+        private set
+        {
+            if (SetProperty(ref _currentPeriod, value))
+            {
+                OnPropertyChanged(nameof(HasCurrentPeriod));
+                OnPropertyChanged(nameof(IsOpen));
+                OnPropertyChanged(nameof(CurrentPeriodCaption));
+            }
+        }
+    }
+    private PeriodItem? _currentPeriod;
+
+    public bool HasCurrentPeriod => CurrentPeriod != null;
+    public bool IsOpen => CurrentPeriod != null;
+
+    public string CurrentPeriodCaption =>
+        CurrentPeriod == null ? "Период не выбран"
+        : $"Период: {CurrentPeriod.Year}" +
+          (string.IsNullOrWhiteSpace(CurrentPeriod.Title) ? "" : $" ({CurrentPeriod.Title})") +
+          $", налог {CurrentPeriod.TaxRate:P0}";
+
+    private void LoadPeriods()
+    {
+        Periods.Clear();
+        foreach (var p in _db.GetPeriods())
+        {
+            Periods.Add(new PeriodItem
+            {
+                Id = p.Id,
+                Year = p.Year,
+                Title = p.Title,
+                TaxRate = (decimal)p.TaxRate,
+                OpeningBalance = p.OpeningBalance,
+            });
+        }
+    }
+
+    private void CreatePeriod()
+    {
+        var year = NewPeriodYear;
+        if (year < 2000 || year > 2100)
+        {
+            StatusMessage = "Укажите корректный год (2000–2100).";
+            return;
+        }
+        if (_db.YearExists(year))
+        {
+            StatusMessage = $"Период {year} уже существует.";
+            return;
+        }
+
+        var tax = Math.Max(0m, Math.Min(1m, NewPeriodTaxPercent / 100m));
+        var id = _db.CreatePeriod(year, NewPeriodTitle.Trim(), (double)tax, NewPeriodOpeningBalance);
+        LoadPeriods();
+        var created = Periods.FirstOrDefault(p => p.Id == id);
+        if (created != null) OpenPeriod(created);
+
+        NewPeriodTitle = string.Empty;
+        NewPeriodOpeningBalance = 0;
+        StatusMessage = $"Создан период {year} (налог {tax:P0}).";
+    }
+
+    /// <summary>Открыть период (с подтверждением несохранённых изменений).</summary>
+    public void OpenPeriod(PeriodItem period)
+    {
+        if (!ConfirmDiscardUnsaved()) return;
+
+        _loading = true;
+        try
+        {
+            CurrentPeriod = period;
+            _transactions.Clear();
+            foreach (var t in _db.GetTransactions(period.Id))
+            {
+                t.TaxRate = period.TaxRate;
+                _transactions.Add(t);
+            }
+            OpeningBalance = period.OpeningBalance;
+            SelectedTransaction = null;
+            RecalculateBalances();
+            IsDirty = false;
+            ActiveTabIndex = 1;
+            StatusMessage = $"Открыт период {period.Year}: операций {_transactions.Count}.";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void DeleteSelectedPeriod()
+    {
+        var p = SelectedPeriodRow;
+        if (p == null) return;
+
+        var result = System.Windows.MessageBox.Show(
+            $"Удалить период {p.Year} и все его операции? Фирмы останутся в справочнике.",
+            "FinanceTracker", System.Windows.MessageBoxButton.YesNoCancel,
+            System.Windows.MessageBoxImage.Warning);
+        if (result != System.Windows.MessageBoxResult.Yes) return;
+
+        _db.DeletePeriod(p.Id);
+        if (CurrentPeriod?.Id == p.Id)
+        {
+            CurrentPeriod = null;
+            _transactions.Clear();
+            IsDirty = false;
+            ActiveTabIndex = 0;
+        }
+        LoadPeriods();
+        StatusMessage = $"Период {p.Year} удалён.";
+    }
+
+    /// <summary>Сохраняет текущий период (операции + настройки) в SQLite.</summary>
+    public void SaveCurrentPeriod()
+    {
+        if (CurrentPeriod == null) return;
+        _db.UpdatePeriod(CurrentPeriod.Id, CurrentPeriod.Year, CurrentPeriod.Title,
+                         (double)CurrentPeriod.TaxRate, OpeningBalance);
+        CurrentPeriod.OpeningBalance = OpeningBalance;
+        _db.ReplaceTransactions(CurrentPeriod.Id, OrderedTransactions());
+        IsDirty = false;
+        StatusMessage = $"Данные периода {CurrentPeriod.Year} сохранены.";
+    }
+
+    /// <summary>Проверить несохранённые изменения перед переключением вкладки/периода.</summary>
+    public bool ConfirmSwitch() => ConfirmDiscardUnsaved();
+
+    private bool ConfirmDiscardUnsaved()
+    {
+        if (!IsDirty) return true;
+        var result = System.Windows.MessageBox.Show(
+            "В текущем периоде есть несохранённые изменения.\nСохранить перед переключением?",
+            "FinanceTracker", System.Windows.MessageBoxButton.YesNoCancel,
+            System.Windows.MessageBoxImage.Question);
+        switch (result)
+        {
+            case System.Windows.MessageBoxResult.Yes:
+                SaveCurrentPeriod();
+                return true;
+            case System.Windows.MessageBoxResult.Cancel:
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    // ---------- Операции ----------
+
+    public ObservableCollection<Transaction> Transactions => _transactions;
+    public ICollectionView FilteredTransactions { get; }
+
+    private Transaction? _selectedTransaction;
+    public Transaction? SelectedTransaction
+    {
+        get => _selectedTransaction;
+        set => SetProperty(ref _selectedTransaction, value);
+    }
+
+    private decimal _openingBalance;
+    /// <summary>Остаток на начало периода (сохраняется вместе с периодом).</summary>
+    public decimal OpeningBalance
+    {
+        get => _openingBalance;
+        set
+        {
+            if (SetProperty(ref _openingBalance, value))
+            {
+                MarkDirty();
+                RecalculateBalances();
+            }
+        }
+    }
+
+    private int _activeTabIndex;
+    /// <summary>Активная вкладка: 0 = Периоды, 1 = Операции, 2 = Фирмы.</summary>
+    public int ActiveTabIndex
+    {
+        get => _activeTabIndex;
+        set => SetProperty(ref _activeTabIndex, value);
+    }
+
+    /// <summary>Переключение на вкладку с проверкой несохранённых изменений (для view).</summary>
+    public bool TrySwitchTab(int index)
+    {
+        if (!ConfirmDiscardUnsaved()) return false;
+        ActiveTabIndex = index;
+        return true;
+    }
+
+    private string _statusMessage = string.Empty;
+    public string StatusMessage
+    {
+        get => _statusMessage;
+        set => SetProperty(ref _statusMessage, value);
+    }
+
+    public bool IsDirty
+    {
+        get => _isDirty;
+        set => SetProperty(ref _isDirty, value);
+    }
+
+    private void MarkDirty()
+    {
+        if (!_loading && CurrentPeriod != null)
+            IsDirty = true;
     }
 
     private void TransactionsOnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -60,45 +377,37 @@ public class MainViewModel : ObservableObject
     private void TransactionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(Transaction.Income) or nameof(Transaction.Expense)
-            or nameof(Transaction.Date))
+            or nameof(Transaction.Date) or nameof(Transaction.Firm))
         {
-            IsDirty = true;
+            MarkDirty();
             RecalculateBalances();
         }
     }
 
-    // ---------- Данные ----------
-
-    /// <summary>Все операции (исходный порядок — по дате добавления).</summary>
-    public ObservableCollection<Transaction> Transactions => _transactions;
-
-    /// <summary>Отфильтрованное представление для грида.</summary>
-    public ICollectionView FilteredTransactions { get; }
-
-    /// <summary>Справочник фирм-контрагентов (редактируется на вкладке «Фирмы», выбирается через ComboBox в гриде).</summary>
-    public ObservableCollection<string> Firms => _firms;
-
-    public bool HasFirms => _firms.Count > 0;
-
-    private Transaction? _selectedTransaction;
-    public Transaction? SelectedTransaction
+    private void AddTransaction()
     {
-        get => _selectedTransaction;
-        set => SetProperty(ref _selectedTransaction, value);
+        if (CurrentPeriod == null) return;
+        var t = new Transaction { Date = DateTime.Today, TaxRate = CurrentPeriod.TaxRate };
+        _transactions.Add(t);
+        SelectedTransaction = t;
+        MarkDirty();
     }
 
-    /// <summary>Остаток на начало (добавляется к первой строке при расчёте цепочки).</summary>
-    public decimal OpeningBalance
+    private void DuplicateSelected()
     {
-        get => _openingBalance;
-        set
-        {
-            if (SetProperty(ref _openingBalance, value))
-            {
-                IsDirty = true;
-                RecalculateBalances();
-            }
-        }
+        if (SelectedTransaction == null) return;
+        var copy = new Transaction(SelectedTransaction);
+        _transactions.Insert(_transactions.IndexOf(SelectedTransaction) + 1, copy);
+        SelectedTransaction = copy;
+        MarkDirty();
+    }
+
+    private void DeleteSelected()
+    {
+        if (SelectedTransaction == null) return;
+        _transactions.Remove(SelectedTransaction);
+        SelectedTransaction = null;
+        MarkDirty();
     }
 
     // ---------- Фильтры ----------
@@ -153,101 +462,136 @@ public class MainViewModel : ObservableObject
     public RelayCommand ClearFiltersCommand { get; }
     public RelayCommand SaveCsvCommand { get; }
     public RelayCommand RecalculateCommand { get; }
+    public RelayCommand CreatePeriodCommand { get; }
+    public RelayCommand<object> OpenPeriodCommand { get; }
+    public RelayCommand<object> DeletePeriodCommand { get; }
     public RelayCommand AddFirmCommand { get; }
+    public RelayCommand UpdateFirmCommand { get; }
     public RelayCommand<object> RemoveFirmCommand { get; }
 
-    // ---------- Справочник фирм ----------
+    // ---------- Справочник фирм (глобальный, не привязан к периоду) ----------
 
-    /// <summary>Имя новой фирмы (связано с TextBox на вкладке «Фирмы»).</summary>
+    public ObservableCollection<FirmItem> Firms { get; } = new();
+
     public string NewFirmName
     {
         get => _newFirmName;
         set => SetProperty(ref _newFirmName, value ?? string.Empty);
     }
 
-    /// <summary>Выбранная фирма в списке справочника.</summary>
-    public string? SelectedFirm
+    public FirmItem? SelectedFirm
     {
         get => _selectedFirm;
-        set => SetProperty(ref _selectedFirm, value);
+        set
+        {
+            if (SetProperty(ref _selectedFirm, value))
+            {
+                // автозаполнение полей редактирования при выборе фирмы в списке
+                if (value != null)
+                {
+                    EditFirmName = value.Name;
+                    EditFirmDescription = value.Description;
+                }
+                else
+                {
+                    EditFirmName = string.Empty;
+                    EditFirmDescription = string.Empty;
+                }
+            }
+        }
+    }
+
+    private string _editFirmName = string.Empty;
+    /// <summary>Поле редактирования названия выбранной фирмы.</summary>
+    public string EditFirmName
+    {
+        get => _editFirmName;
+        set => SetProperty(ref _editFirmName, value ?? string.Empty);
+    }
+
+    private string _editFirmDescription = string.Empty;
+    public string EditFirmDescription
+    {
+        get => _editFirmDescription;
+        set => SetProperty(ref _editFirmDescription, value ?? string.Empty);
+    }
+
+    private void LoadFirms()
+    {
+        Firms.Clear();
+        foreach (var f in _db.GetFirms())
+            Firms.Add(new FirmItem { Id = f.Id, Name = f.Name, Description = f.Description });
     }
 
     private void AddFirm()
     {
         var name = _newFirmName.Trim();
         if (name.Length == 0) return;
-        if (_firms.Any(f => f.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        if (Firms.Any(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
         {
+            StatusMessage = $"Фирма «{name}» уже есть в справочнике.";
             NewFirmName = string.Empty;
             return;
         }
-        // Вставляем с сохранением алфавитного порядка (у ObservableCollection нет Sort)
-        var index = 0;
-        while (index < _firms.Count && string.Compare(_firms[index], name, StringComparison.OrdinalIgnoreCase) < 0)
-            index++;
-        _firms.Insert(index, name);
+        _db.InsertFirm(name, string.Empty);
+        LoadFirms();
         NewFirmName = string.Empty;
+        StatusMessage = $"Фирма «{name}» добавлена.";
+    }
+
+    private void UpdateFirm()
+    {
+        var firm = SelectedFirm;
+        if (firm == null) return;
+        var newName = EditFirmName.Trim();
+        if (newName.Length == 0)
+        {
+            StatusMessage = "Название фирмы не может быть пустым.";
+            return;
+        }
+        if (Firms.Any(f => f.Id != firm.Id && f.Name.Equals(newName, StringComparison.OrdinalIgnoreCase)))
+        {
+            StatusMessage = $"Фирма «{newName}» уже существует.";
+            return;
+        }
+
+        var oldName = firm.Name;
+        _db.UpdateFirm(firm.Id, newName, EditFirmDescription.Trim());
+        if (!oldName.Equals(newName, StringComparison.OrdinalIgnoreCase))
+            _db.RenameFirmInTransactions(oldName, newName); // обновляем фирму во всех операциях
+
+        LoadFirms();
+        SelectedFirm = Firms.FirstOrDefault(f => f.Id == firm.Id);
+        MarkDirty(); // в операциях могли поменяться названия фирм
+        StatusMessage = $"Фирма «{oldName}» переименована в «{newName}» (обновлено в операциях).";
     }
 
     private void RemoveSelectedFirm()
     {
-        if (_selectedFirm == null) return;
-        _firms.Remove(_selectedFirm);
+        var firm = SelectedFirm;
+        if (firm == null) return;
+
+        var usage = _db.CountTransactionsByFirm(firm.Name);
+        if (usage > 0)
+        {
+            System.Windows.MessageBox.Show(
+                $"Фирма «{firm.Name}» используется в операциях ({usage} шт.) и не может быть удалена.\n" +
+                "Замените её в операциях на другую или переименуйте.",
+                "FinanceTracker", System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Warning);
+            return;
+        }
+
+        var result = System.Windows.MessageBox.Show(
+            $"Удалить фирму «{firm.Name}» из справочника?",
+            "FinanceTracker", System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Question);
+        if (result != System.Windows.MessageBoxResult.Yes) return;
+
+        _db.DeleteFirm(firm.Id);
+        LoadFirms();
         SelectedFirm = null;
-    }
-
-    private static string FirmsFilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "FinanceTracker", "firms.csv");
-
-    private void LoadFirms()
-    {
-        try
-        {
-            if (!File.Exists(FirmsFilePath)) return;
-            foreach (var line in File.ReadAllLines(FirmsFilePath))
-            {
-                var name = line.Trim().Trim('"');
-                if (name.Length > 0 && !_firms.Contains(name))
-                    _firms.Add(name);
-            }
-        }
-        catch { /* справочник не критичен — начинаем пустой */ }
-    }
-
-    private void SaveFirms()
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(FirmsFilePath)!);
-            File.WriteAllText(FirmsFilePath, string.Join(Environment.NewLine, _firms), new UTF8Encoding(true));
-        }
-        catch { /* игнорируем ошибки записи справочника */ }
-    }
-
-    private void AddTransaction()
-    {
-        var t = new Transaction { Date = DateTime.Today };
-        _transactions.Add(t);
-        SelectedTransaction = t;
-        IsDirty = true;
-    }
-
-    private void DuplicateSelected()
-    {
-        if (SelectedTransaction == null) return;
-        var copy = new Transaction(SelectedTransaction);
-        _transactions.Insert(_transactions.IndexOf(SelectedTransaction) + 1, copy);
-        SelectedTransaction = copy;
-        IsDirty = true;
-    }
-
-    private void DeleteSelected()
-    {
-        if (SelectedTransaction == null) return;
-        _transactions.Remove(SelectedTransaction);
-        SelectedTransaction = null;
-        IsDirty = true;
+        StatusMessage = $"Фирма «{firm.Name}» удалена.";
     }
 
     // ---------- Расчёт остатков ----------
@@ -259,7 +603,7 @@ public class MainViewModel : ObservableObject
     public void RecalculateBalances()
     {
         decimal running = _openingBalance;
-        foreach (var t in _transactions.OrderBy(x => x.Date))
+        foreach (var t in OrderedTransactions())
         {
             running += t.Total;
             t.Balance = running;
@@ -271,97 +615,58 @@ public class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(FinalBalance));
     }
 
+    private IEnumerable<Transaction> OrderedTransactions() => _transactions.OrderBy(x => x.Date);
+
     public decimal TotalIncome => _transactions.Sum(t => t.Income);
     public decimal TotalExpense => _transactions.Sum(t => t.Expense);
-    public decimal TotalTax => _transactions.Sum(t => t.Income) * Transaction.TaxRate;
+    public decimal TotalTax => _transactions.Sum(t => t.Income * (t.TaxRate));
     public decimal FinalBalance => _openingBalance + _transactions.Sum(t => t.Total);
 
-    // ---------- Сохранение / загрузка ----------
+    // ---------- Экспорт CSV (по желанию, для Excel) ----------
 
-    private string _currentFile = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "FinanceTracker", "data.csv");
-
-    public string CurrentFile => _currentFile;
-
-    public bool IsDirty
+    public void ExportCsv(bool showSaveDialog)
     {
-        get => _isDirty;
-        set => SetProperty(ref _isDirty, value);
-    }
+        if (CurrentPeriod == null)
+        {
+            StatusMessage = "Сначала выберите период.";
+            return;
+        }
 
-    public void SaveToFile(string? path = null)
-    {
-        var file = path ?? _currentFile;
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "CSV (Excel) |*.csv|Все файлы |*.*",
+            FileName = $"operations_{CurrentPeriod.Year}.csv",
+        };
+        if (!showSaveDialog || dlg.ShowDialog() != true) return;
 
         var sb = new StringBuilder();
         sb.AppendLine(string.Join(';',
             "Дата", "Фирма", "Наименование", "Номер счета",
-            "Расход", "Приход", "Налог (-5%)", "Итого", "Остаток"));
-        foreach (var t in _transactions.OrderBy(x => x.Date))
+            "Расход", "Приход", $"Налог (-{CurrentPeriod.TaxRate:P0})", "Итого", "Остаток"));
+        foreach (var t in OrderedTransactions())
             sb.AppendLine(t.ToCsvLine());
 
-        File.WriteAllText(file, sb.ToString(), new UTF8Encoding(true));
-        _currentFile = file;
-        IsDirty = false;
+        File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
+        StatusMessage = $"Экспортировано в {dlg.FileName}";
     }
 
-    public void ExportCsv(bool showSaveDialog)
+    /// <summary>Вызывается при закрытии окна: предлагает сохранить несохранённые изменения.</summary>
+    public bool OnWindowClosing()
     {
-        var dlg = new Microsoft.Win32.SaveFileDialog
+        if (!IsDirty) return true;
+        var result = System.Windows.MessageBox.Show(
+            "В открытом периоде есть несохранённые изменения.\nСохранить перед выходом?",
+            "FinanceTracker", System.Windows.MessageBoxButton.YesNoCancel,
+            System.Windows.MessageBoxImage.Question);
+        switch (result)
         {
-            Filter = "CSV (Excel) |*.csv|Все файлы |*.*",
-            FileName = "operations.csv",
-        };
-        if (!showSaveDialog || dlg.ShowDialog() == true)
-            SaveToFile(dlg.FileName);
-    }
-
-    public void LoadFromFile(string file)
-    {
-        if (!File.Exists(file)) return;
-
-        _transactions.Clear();
-        foreach (var line in File.ReadAllLines(file))
-        {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            var cells = SplitCsv(line);
-            if (cells.Count < 6) continue;
-            if (cells[0].Equals("Дата", StringComparison.OrdinalIgnoreCase)) continue; // заголовок
-
-            var t = new Transaction
-            {
-                Date = ParseDate(cells[0]),
-                Firm = cells[1],
-                Name = cells[2],
-                InvoiceNumber = cells[3],
-                Expense = ParseDecimal(cells[4]),
-                Income = ParseDecimal(cells[5]),
-            };
-            _transactions.Add(t);
+            case System.Windows.MessageBoxResult.Yes:
+                SaveCurrentPeriod();
+                return true;
+            case System.Windows.MessageBoxResult.Cancel:
+                return false;
+            default:
+                return true;
         }
-        RecalculateBalances();
-        IsDirty = false;
-    }
-
-    private static DateTime ParseDate(string s) =>
-        DateTime.TryParse(s, out var d) ? d : DateTime.Today;
-
-    private static decimal ParseDecimal(string s) =>
-        decimal.TryParse(s.Replace(" ", "").Replace(',', '.'), out var v) ? v : 0m;
-
-    private static List<string> SplitCsv(string line)
-    {
-        var result = new List<string>();
-        var sb = new StringBuilder();
-        bool inQuotes = false;
-        foreach (char c in line)
-        {
-            if (c == '"') { inQuotes = !inQuotes; continue; }
-            if (c == ';' && !inQuotes) { result.Add(sb.ToString()); sb.Clear(); continue; }
-            sb.Append(c);
-        }
-        result.Add(sb.ToString());
-        return result;
     }
 }

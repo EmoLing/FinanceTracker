@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:FinanceTracker"
-        Title="Приходы / Расходы" Height="650" Width="1200"
+        Title="Приходы / Расходы — FinanceTracker" Height="680" Width="1240"
         WindowStartupLocation="CenterScreen">
 
     <Window.DataContext>
@@ -11,205 +11,307 @@
 
     <DockPanel Margin="8">
 
-        <!-- Панель инструментов -->
-        <ToolBarTray DockPanel.Dock="Top">
-            <ToolBar>
-                <Button Content="＋ Добавить" Command="{Binding AddCommand}"/>
-                <Button Content="⧉ Дублировать" Command="{Binding DuplicateCommand}"/>
-                <Button Content="🗑 Удалить" Command="{Binding DeleteCommand}"/>
-                <Separator/>
-                <TextBlock Text="Остаток на начало:" VerticalAlignment="Center" Margin="4,0"/>
-                <TextBox Width="90" VerticalContentAlignment="Center"
-                         Text="{Binding OpeningBalance, UpdateSourceTrigger=PropertyChanged}"/>
-                <Separator/>
-                <Button Content="💾 Сохранить CSV" Command="{Binding SaveCsvCommand}"/>
-                <Button Content="📂 Открыть" Click="OnOpenClick"/>
-            </ToolBar>
-        </ToolBarTray>
-
-        <!-- Панель фильтров -->
-        <Border DockPanel.Dock="Top" Background="#F2F5F9" Padding="6" Margin="0,6,0,6"
+        <!-- Верхняя панель: текущий период + действия -->
+        <Border DockPanel.Dock="Top" Background="#E8EDF3" Padding="8,5" Margin="0,0,0,6"
                 BorderBrush="#C5CEDA" BorderThickness="1">
-            <WrapPanel VerticalAlignment="Center">
-                <TextBlock Text="Период:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                <DatePicker SelectedDate="{Binding FilterFrom, TargetNullValue={x:Null}}"
-                            Width="130" Margin="0,0,4,0"/>
-                <TextBlock Text="— " VerticalAlignment="Center"/>
-                <DatePicker SelectedDate="{Binding FilterTo, TargetNullValue={x:Null}}"
-                            Width="130" Margin="0,0,12,0"/>
-                <TextBlock Text="Поиск (фирма / наименование / счёт):" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                <TextBox Width="240" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                         VerticalContentAlignment="Center"/>
-                <Button Content="Сбросить фильтры" Command="{Binding ClearFiltersCommand}" Margin="8,0,0,0"/>
-            </WrapPanel>
+            <DockPanel>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                    <Button Content="💾 Сохранить" CommandParameter="save" Click="OnToolbarClick"
+                            IsEnabled="{Binding IsOpen}"/>
+                    <Button Content="📤 Экспорт CSV" CommandParameter="csv" Click="OnToolbarClick"
+                            IsEnabled="{Binding IsOpen}"/>
+                    <Button Content="📋 К периодам" CommandParameter="periods" Click="OnToolbarClick"/>
+                </StackPanel>
+                <TextBlock Text="{Binding CurrentPeriodCaption}" FontWeight="SemiBold"
+                           VerticalAlignment="Center"/>
+            </DockPanel>
         </Border>
 
-        <!-- Итоговая строка -->
-        <Border DockPanel.Dock="Bottom" Background="#E8EDF3" Padding="8,5" Margin="0,6,0,0"
-                BorderBrush="#C5CEDA" BorderThickness="1">
-            <UniformGrid Rows="1" Columns="5">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="Всего приход: " FontWeight="SemiBold"/>
-                    <TextBlock Text="{Binding TotalIncome, StringFormat=N2}" Foreground="{StaticResource IncomeBrush}" FontWeight="SemiBold"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="Всего расход: " FontWeight="SemiBold"/>
-                    <TextBlock Text="{Binding TotalExpense, StringFormat=N2}" Foreground="{StaticResource ExpenseBrush}" FontWeight="SemiBold"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="Налог (5%): " FontWeight="SemiBold"/>
-                    <TextBlock Text="{Binding TotalTax, StringFormat=N2}" FontWeight="SemiBold"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="Итого: " FontWeight="SemiBold"/>
-                    <TextBlock Text="{Binding FinalBalance, StringFormat=N2}" FontWeight="SemiBold"/>
-                </StackPanel>
-                <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center"
-                           Foreground="Gray" Text="{Binding CurrentFile}"/>
-            </UniformGrid>
-        </Border>
+        <!-- Статусная строка -->
+        <TextBlock DockPanel.Dock="Bottom" Margin="2,6,2,0" Foreground="Gray"
+                   Text="{Binding StatusMessage}"/>
 
-        <!-- Основная область: вкладки «Операции» и «Фирмы» -->
-        <TabControl>
-            <TabItem Header="  Операции  ">
-                <DataGrid x:Name="Grid"
-                          ItemsSource="{Binding FilteredTransactions}"
-                          SelectedItem="{Binding SelectedTransaction}"
-                          AutoGenerateColumns="False"
-                          CanUserAddRows="False"
-                          CanUserDeleteRows="False"
-                          CanUserReorderColumns="True"
-                          CanUserResizeRows="False"
-                          HeadersVisibility="Column"
-                          GridLinesVisibility="All"
-                          AlternatingRowBackground="#F7FAFD"
-                          RowHeight="26"
-                          SelectionMode="Single"
-                          ClipboardCopyMode="IncludeHeader">
+        <TabControl SelectedIndex="{Binding ActiveTabIndex, Mode=TwoWay}"
+                  IsSynchronizedWithCurrentItem="False">
 
-            <DataGrid.InputBindings>
-                <KeyBinding Key="Delete" Command="{Binding DeleteCommand}"/>
-                <KeyBinding Modifiers="Control" Key="N" Command="{Binding AddCommand}"/>
-            </DataGrid.InputBindings>
+            <!-- ==================== ПЕРИОДЫ ==================== -->
+            <TabItem Header="  Периоды  ">
+                <Grid Margin="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
 
-            <DataGrid.Columns>
-                <DataGridTemplateColumn Header="Дата" Width="110" SortMemberPath="Date">
-                    <DataGridTemplateColumn.CellTemplate>
-                        <DataTemplate>
-                            <DatePicker SelectedDate="{Binding Date, UpdateSourceTrigger=PropertyChanged}"
-                                        BorderThickness="0" Background="Transparent"/>
-                        </DataTemplate>
-                    </DataGridTemplateColumn.CellTemplate>
-                </DataGridTemplateColumn>
+                    <!-- Список созданных периодов -->
+                    <DataGrid Grid.Column="0" ItemsSource="{Binding Periods}"
+                              SelectedItem="{Binding SelectedPeriodRow}"
+                              AutoGenerateColumns="False" CanUserAddRows="False"
+                              CanUserDeleteRows="False" IsReadOnly="True"
+                              HeadersVisibility="Column" RowHeight="28"
+                              MouseDoubleClick="OnPeriodDoubleClick">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Год" Binding="{Binding Year}" Width="80"/>
+                            <DataGridTextColumn Header="Название" Binding="{Binding Title}" Width="*"/>
+                            <DataGridTextColumn Header="Налог" Binding="{Binding TaxRate, StringFormat=P0}" Width="90"/>
+                            <DataGridTextColumn Header="Остаток на начало"
+                                                Binding="{Binding OpeningBalance, StringFormat=N2}" Width="150"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
 
-                <DataGridTemplateColumn Header="Фирма" Width="170" SortMemberPath="Firm">
-                    <DataGridTemplateColumn.CellTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding Firm}" VerticalAlignment="Center" Margin="4,0"/>
-                        </DataTemplate>
-                    </DataGridTemplateColumn.CellTemplate>
-                    <DataGridTemplateColumn.CellEditingTemplate>
-                        <DataTemplate>
-                            <!-- Фирмы берутся из справочника (вкладка «Фирмы») -->
-                            <ComboBox ItemsSource="{Binding DataContext.Firms, RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                      IsEditable="True"
-                                      StaysOpenOnEdit="True"
-                                      Text="{Binding Firm, UpdateSourceTrigger=PropertyChanged}"
-                                      SelectedItem="{Binding Firm, UpdateSourceTrigger=PropertyChanged}"/>
-                        </DataTemplate>
-                    </DataGridTemplateColumn.CellEditingTemplate>
-                </DataGridTemplateColumn>
-                <DataGridTextColumn Header="Наименование" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="220"/>
-                <DataGridTextColumn Header="Номер счета" Binding="{Binding InvoiceNumber, UpdateSourceTrigger=PropertyChanged}" Width="110"/>
-
-                <DataGridTextColumn Header="Расход" Width="110"
-                                    Binding="{Binding Expense, UpdateSourceTrigger=PropertyChanged, StringFormat=N2}">
-                    <DataGridTextColumn.ElementStyle>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="HorizontalAlignment" Value="Right"/>
-                            <Setter Property="VerticalAlignment" Value="Center"/>
-                            <Setter Property="Margin" Value="4,0"/>
-                            <Setter Property="Foreground" Value="{StaticResource ExpenseBrush}"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Expense}" Value="0">
-                                    <Setter Property="Foreground" Value="LightGray"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </DataGridTextColumn.ElementStyle>
-                </DataGridTextColumn>
-
-                <DataGridTextColumn Header="Приход" Width="110"
-                                    Binding="{Binding Income, UpdateSourceTrigger=PropertyChanged, StringFormat=N2}">
-                    <DataGridTextColumn.ElementStyle>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="HorizontalAlignment" Value="Right"/>
-                            <Setter Property="VerticalAlignment" Value="Center"/>
-                            <Setter Property="Margin" Value="4,0"/>
-                            <Setter Property="Foreground" Value="{StaticResource IncomeBrush}"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Income}" Value="0">
-                                    <Setter Property="Foreground" Value="LightGray"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </DataGridTextColumn.ElementStyle>
-                </DataGridTextColumn>
-
-                <DataGridTextColumn Header="Налог (-5%)" Width="110" IsReadOnly="True"
-                                    Binding="{Binding Tax, StringFormat=N2, NotifyOnTargetUpdated=True}">
-                    <DataGridTextColumn.ElementStyle>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="HorizontalAlignment" Value="Right"/>
-                            <Setter Property="VerticalAlignment" Value="Center"/>
-                            <Setter Property="Margin" Value="4,0"/>
-                            <Setter Property="Foreground" Value="#7A5C00"/>
-                        </Style>
-                    </DataGridTextColumn.ElementStyle>
-                </DataGridTextColumn>
-
-                <DataGridTextColumn Header="Итого" Width="110" IsReadOnly="True"
-                                    Binding="{Binding Total, StringFormat=N2, NotifyOnTargetUpdated=True}">
-                    <DataGridTextColumn.ElementStyle>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="HorizontalAlignment" Value="Right"/>
-                            <Setter Property="VerticalAlignment" Value="Center"/>
-                            <Setter Property="Margin" Value="4,0"/>
-                            <Setter Property="FontWeight" Value="SemiBold"/>
-                        </Style>
-                    </DataGridTextColumn.ElementStyle>
-                </DataGridTextColumn>
-
-                <DataGridTextColumn Header="Остаток" Width="120" IsReadOnly="True"
-                                    Binding="{Binding Balance, StringFormat=N2, NotifyOnTargetUpdated=True}">
-                    <DataGridTextColumn.ElementStyle>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="HorizontalAlignment" Value="Right"/>
-                            <Setter Property="VerticalAlignment" Value="Center"/>
-                            <Setter Property="Margin" Value="4,0"/>
-                            <Setter Property="FontWeight" Value="Bold"/>
-                            <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
-                        </Style>
-                    </DataGridTextColumn.ElementStyle>
-                </DataGridTextColumn>
-                </DataGrid.Columns>
-                </DataGrid>
+                    <!-- Создание нового периода -->
+                    <Border Grid.Column="2" Width="320" VerticalAlignment="Top"
+                            Background="#F7FAFD" BorderBrush="#C5CEDA" BorderThickness="1" Padding="12">
+                        <StackPanel>
+                            <TextBlock Text="Новый период" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                            <TextBlock Text="Год:" Margin="0,0,0,2"/>
+                            <TextBox Text="{Binding NewPeriodYear, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Text="Название (необязательно):" Margin="0,10,0,2"/>
+                            <TextBox Text="{Binding NewPeriodTitle, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Text="Ставка налога, %:" Margin="0,10,0,2"/>
+                            <TextBox Text="{Binding NewPeriodTaxPercent, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Text="Остаток на начало:" Margin="0,10,0,2"/>
+                            <TextBox Text="{Binding NewPeriodOpeningBalance, UpdateSourceTrigger=PropertyChanged}"/>
+                            <Button Content="＋ Создать и открыть" Command="{Binding CreatePeriodCommand}"
+                                    Margin="0,14,0,0"/>
+                            <Button Content="Открыть выбранный" Command="{Binding OpenPeriodCommand}"
+                                    Margin="0,8,0,0"/>
+                            <Button Content="🗑 Удалить выбранный" Command="{Binding DeletePeriodCommand}"
+                                    Margin="0,8,0,0"/>
+                            <TextBlock Margin="0,14,0,0" Foreground="Gray" TextWrapping="Wrap"
+                                       Text="Каждый период — отдельный год со своей ставкой налога (как лист в Excel). Данные хранятся в SQLite. Фирмы — общий справочник для всех периодов."/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </TabItem>
 
+            <!-- ==================== ОПЕРАЦИИ ==================== -->
+            <TabItem Header="  Операции  ">
+                <DockPanel>
+
+                    <!-- Панель инструментов -->
+                    <ToolBarTray DockPanel.Dock="Top">
+                        <ToolBar>
+                            <Button Content="＋ Добавить" Command="{Binding AddCommand}"/>
+                            <Button Content="⧉ Дублировать" Command="{Binding DuplicateCommand}"/>
+                            <Button Content="🗑 Удалить" Command="{Binding DeleteCommand}"/>
+                            <Separator/>
+                            <TextBlock Text="Остаток на начало:" VerticalAlignment="Center" Margin="4,0"/>
+                            <TextBox Width="90" VerticalContentAlignment="Center"
+                                     Text="{Binding OpeningBalance, UpdateSourceTrigger=PropertyChanged}"/>
+                            <Separator/>
+                            <Button Content="⟳ Пересчёт" Command="{Binding RecalculateCommand}"/>
+                        </ToolBar>
+                    </ToolBarTray>
+
+                    <!-- Панель фильтров -->
+                    <Border DockPanel.Dock="Top" Background="#F2F5F9" Padding="6" Margin="0,6,0,6"
+                            BorderBrush="#C5CEDA" BorderThickness="1">
+                        <WrapPanel VerticalAlignment="Center">
+                            <TextBlock Text="Период:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <DatePicker SelectedDate="{Binding FilterFrom, TargetNullValue={x:Null}}"
+                                        Width="130" Margin="0,0,4,0"/>
+                            <TextBlock Text="— " VerticalAlignment="Center"/>
+                            <DatePicker SelectedDate="{Binding FilterTo, TargetNullValue={x:Null}}"
+                                        Width="130" Margin="0,0,12,0"/>
+                            <TextBlock Text="Поиск (фирма / наименование / счёт):" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox Width="240" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                     VerticalContentAlignment="Center"/>
+                            <Button Content="Сбросить фильтры" Command="{Binding ClearFiltersCommand}" Margin="8,0,0,0"/>
+                        </WrapPanel>
+                    </Border>
+
+                    <!-- Итоговая строка -->
+                    <Border DockPanel.Dock="Bottom" Background="#E8EDF3" Padding="8,5" Margin="0,6,0,0"
+                            BorderBrush="#C5CEDA" BorderThickness="1">
+                        <UniformGrid Rows="1" Columns="4">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Всего приход: " FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding TotalIncome, StringFormat=N2}" Foreground="{StaticResource IncomeBrush}" FontWeight="SemiBold"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Всего расход: " FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding TotalExpense, StringFormat=N2}" Foreground="{StaticResource ExpenseBrush}" FontWeight="SemiBold"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Налог: " FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding TotalTax, StringFormat=N2}" FontWeight="SemiBold"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Итоговый остаток: " FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding FinalBalance, StringFormat=N2}" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentBrush}"/>
+                            </StackPanel>
+                        </UniformGrid>
+                    </Border>
+
+                    <!-- Подсказка, если период не открыт -->
+                    <TextBlock DockPanel.Dock="Top" Margin="4,16" FontSize="15" Foreground="Gray"
+                               HorizontalAlignment="Center" Text="Выберите или создайте период на вкладке «Периоды»">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsOpen}" Value="False">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+
+                    <!-- Грид операций -->
+                    <DataGrid x:Name="Grid"
+                              ItemsSource="{Binding FilteredTransactions}"
+                              SelectedItem="{Binding SelectedTransaction}"
+                              AutoGenerateColumns="False"
+                              CanUserAddRows="False"
+                              CanUserDeleteRows="False"
+                              CanUserReorderColumns="True"
+                              CanUserResizeRows="False"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="All"
+                              AlternatingRowBackground="#F7FAFD"
+                              RowHeight="26"
+                              SelectionMode="Single"
+                              ClipboardCopyMode="IncludeHeader">
+
+                        <DataGrid.InputBindings>
+                            <KeyBinding Key="Delete" Command="{Binding DeleteCommand}"/>
+                            <KeyBinding Modifiers="Control" Key="N" Command="{Binding AddCommand}"/>
+                        </DataGrid.InputBindings>
+
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="Дата" Width="110" SortMemberPath="Date">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <DatePicker SelectedDate="{Binding Date, UpdateSourceTrigger=PropertyChanged}"
+                                                    BorderThickness="0" Background="Transparent"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="Фирма" Width="170" SortMemberPath="Firm">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Firm}" VerticalAlignment="Center" Margin="4,0"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                                <DataGridTemplateColumn.CellEditingTemplate>
+                                    <DataTemplate>
+                                        <!-- Фирмы берутся из глобального справочника (вкладка «Фирмы») -->
+                                        <ComboBox ItemsSource="{Binding DataContext.Firms, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                                  DisplayMemberPath="Name"
+                                                  IsEditable="True"
+                                                  StaysOpenOnEdit="True"
+                                                  Text="{Binding Firm, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellEditingTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTextColumn Header="Наименование" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="220"/>
+                            <DataGridTextColumn Header="Номер счета" Binding="{Binding InvoiceNumber, UpdateSourceTrigger=PropertyChanged}" Width="110"/>
+
+                            <DataGridTextColumn Header="Расход" Width="110"
+                                                Binding="{Binding Expense, UpdateSourceTrigger=PropertyChanged, StringFormat=N2}">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="HorizontalAlignment" Value="Right"/>
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="Margin" Value="4,0"/>
+                                        <Setter Property="Foreground" Value="{StaticResource ExpenseBrush}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Expense}" Value="0">
+                                                <Setter Property="Foreground" Value="LightGray"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+
+                            <DataGridTextColumn Header="Приход" Width="110"
+                                                Binding="{Binding Income, UpdateSourceTrigger=PropertyChanged, StringFormat=N2}">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="HorizontalAlignment" Value="Right"/>
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="Margin" Value="4,0"/>
+                                        <Setter Property="Foreground" Value="{StaticResource IncomeBrush}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Income}" Value="0">
+                                                <Setter Property="Foreground" Value="LightGray"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+
+                            <DataGridTextColumn Header="Налог (-5%)" Width="110" IsReadOnly="True"
+                                                Binding="{Binding Tax, StringFormat=N2, NotifyOnTargetUpdated=True}">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="HorizontalAlignment" Value="Right"/>
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="Margin" Value="4,0"/>
+                                        <Setter Property="Foreground" Value="#7A5C00"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+
+                            <DataGridTextColumn Header="Итого" Width="110" IsReadOnly="True"
+                                                Binding="{Binding Total, StringFormat=N2, NotifyOnTargetUpdated=True}">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="HorizontalAlignment" Value="Right"/>
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="Margin" Value="4,0"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+
+                            <DataGridTextColumn Header="Остаток" Width="120" IsReadOnly="True"
+                                                Binding="{Binding Balance, StringFormat=N2, NotifyOnTargetUpdated=True}">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="HorizontalAlignment" Value="Right"/>
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="Margin" Value="4,0"/>
+                                        <Setter Property="FontWeight" Value="Bold"/>
+                                        <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- ==================== ФИРМЫ ==================== -->
             <TabItem Header="  Фирмы  ">
                 <Grid Margin="10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="2*"/>
-                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="16"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- Список фирм-контрагентов -->
+                    <!-- Глобальный справочник фирм -->
                     <ListBox Grid.Column="0" ItemsSource="{Binding Firms}"
                              SelectedItem="{Binding SelectedFirm}"
-                             BorderBrush="#C5CEDA"/>
+                             BorderBrush="#C5CEDA">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="2">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding Description}" Foreground="Gray"
+                                               Visibility="{Binding Description, Converter={StaticResource NonEmptyToVisibility}}"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
 
-                    <StackPanel Grid.Column="2" Width="280" VerticalAlignment="Top">
+                    <StackPanel Grid.Column="2" Width="300" VerticalAlignment="Top">
                         <TextBlock Text="Новая фирма:" Margin="0,0,0,4"/>
                         <TextBox Text="{Binding NewFirmName, UpdateSourceTrigger=PropertyChanged}">
                             <TextBox.InputBindings>
@@ -218,10 +320,20 @@
                         </TextBox>
                         <Button Content="＋ Добавить" Command="{Binding AddFirmCommand}"
                                 Margin="0,8,0,0" HorizontalAlignment="Left"/>
-                        <Button Content="🗑 Удалить выбранную" Command="{Binding RemoveFirmCommand}"
+
+                        <Separator Margin="0,16"/>
+
+                        <TextBlock Text="Избранная фирма (редактирование):" Margin="0,8,0,4"/>
+                        <TextBox Text="{Binding EditFirmName, UpdateSourceTrigger=PropertyChanged}"/>
+                        <TextBlock Text="Примечание:" Margin="0,8,0,2"/>
+                        <TextBox Text="{Binding EditFirmDescription, UpdateSourceTrigger=PropertyChanged}"
+                                 AcceptsReturn="True" MinHeight="48" TextWrapping="Wrap"/>
+                        <Button Content="✎ Сохранить изменения" Command="{Binding UpdateFirmCommand}"
                                 Margin="0,10,0,0" HorizontalAlignment="Left"/>
+                        <Button Content="🗑 Удалить выбранную" Command="{Binding RemoveFirmCommand}"
+                                Margin="0,8,0,0" HorizontalAlignment="Left"/>
                         <TextBlock Margin="0,14,0,0" Foreground="Gray" TextWrapping="Wrap"
-                                   Text="Фирмы хранятся в справочнике программы и доступны в колонке «Фирма» через выпадающий список. Список сохраняется автоматически между запусками."/>
+                                   Text="Фирмы — общий справочник для всех периодов. Удаление запрещено, если фирма используется в операциях. При переименовании название обновляется во всех операциях."/>
                     </StackPanel>
                 </Grid>
             </TabItem>

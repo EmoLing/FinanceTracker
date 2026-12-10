@@ -8,7 +8,7 @@ namespace FinanceTracker;
 /// </summary>
 public class Transaction : ObservableObject
 {
-    public const decimal TaxRate = 0.05m; // 5%
+    public const decimal DefaultTaxRate = 0.05m; // 5% по умолчанию
 
     private DateTime _date = DateTime.Today;
     private string _firm = string.Empty;
@@ -16,6 +16,7 @@ public class Transaction : ObservableObject
     private string _invoiceNumber = string.Empty;
     private decimal _expense;
     private decimal _income;
+    private decimal _taxRate = DefaultTaxRate; // ставка налога периода
     private decimal _openingBalance; // остаток на начало (для первой строки)
 
     public Transaction() { }
@@ -28,6 +29,7 @@ public class Transaction : ObservableObject
         _invoiceNumber = other._invoiceNumber;
         _expense = other._expense;
         _income = other._income;
+        _taxRate = other._taxRate;
         _openingBalance = other._openingBalance;
     }
 
@@ -81,8 +83,19 @@ public class Transaction : ObservableObject
         }
     }
 
-    /// <summary>Налог (-5%) = (1 - 5%) * Приход.</summary>
-    public decimal Tax => (1m - TaxRate) * _income;
+    /// <summary>Ставка налога периода (0.05 = 5%). Устанавливается ViewModel из периода.</summary>
+    public decimal TaxRate
+    {
+        get => _taxRate;
+        set
+        {
+            if (SetProperty(ref _taxRate, value))
+                RaiseComputed();
+        }
+    }
+
+    /// <summary>Налог (-X%) = (1 - ставка) * Приход.</summary>
+    public decimal Tax => (1m - _taxRate) * _income;
 
     /// <summary>Итого = Налог - Расход.</summary>
     public decimal Total => Tax - _expense;

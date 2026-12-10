@@ -1,6 +1,8 @@
-using System.IO;
+using System.Globalization;
 using System.Windows;
-using Microsoft.Win32;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
 
 namespace FinanceTracker;
 
@@ -11,58 +13,38 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Loaded += OnLoaded;
         Closing += OnClosing;
-    }
-
-    private void OnLoaded(object sender, RoutedEventArgs e)
-    {
-        // Автозагрузка последнего файла, если он существует
-        if (File.Exists(ViewModel.CurrentFile))
-            ViewModel.LoadFromFile(ViewModel.CurrentFile);
     }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (!ViewModel.IsDirty) return;
+        // Стартовая вкладка — список периодов; при закрытии предлагаем сохранить открытый период
+        if (!ViewModel.OnWindowClosing())
+            e.Cancel = true;
+    }
 
-        var result = MessageBox.Show(
-            "Есть несохранённые изменения. Сохранить перед выходом?",
-            "FinanceTracker", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-
-        switch (result)
+    /// <summary>Кнопки верхней панели.</summary>
+    private void OnToolbarClick(object sender, RoutedEventArgs e)
+    {
+        switch ((sender as Button)?.CommandParameter as string)
         {
-            case MessageBoxResult.Yes:
-                try { ViewModel.SaveToFile(); }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Не удалось сохранить: " + ex.Message,
-                        "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-                    e.Cancel = true;
-                }
+            case "save":
+                ViewModel.SaveCurrentPeriod();
                 break;
-            case MessageBoxResult.Cancel:
-                e.Cancel = true;
+            case "csv":
+                ViewModel.ExportCsv(true);
+                break;
+            case "periods":
+                if (ViewModel.ConfirmSwitch())
+                    ViewModel.ActiveTabIndex = 0;
                 break;
         }
     }
 
-    private void OnOpenClick(object sender, RoutedEventArgs e)
+    /// <summary>Двойной клик по строке списка периодов — открыть период.</summary>
+    private void OnPeriodDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        var dlg = new OpenFileDialog
-        {
-            Filter = "CSV (Excel) |*.csv|Все файлы |*.*",
-        };
-        if (dlg.ShowDialog() != true) return;
-
-        try
-        {
-            ViewModel.LoadFromFile(dlg.FileName);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show("Не удалось открыть файл: " + ex.Message,
-                "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
+        if (sender is DataGrid grid && grid.SelectedItem is PeriodItem period)
+            ViewModel.OpenPeriod(period);
     }
 }
