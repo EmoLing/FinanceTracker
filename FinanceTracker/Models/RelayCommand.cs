@@ -8,14 +8,14 @@ public class RelayCommand : ICommand
     private readonly Action<object?> _execute;
     private readonly Func<object?, bool>? _canExecute;
 
+    // Единственный конструктор: принимает делегаты с параметром object?,
+    // поэтому группы методов (void M() и void M(object?)) приводят к нему неявно,
+    // а лямбды вида () => ... и _ => ... выводятся автоматически.
     public RelayCommand(Action<object?> execute, Func<object?, bool>? canExecute = null)
     {
         _execute = execute ?? throw new ArgumentNullException(nameof(execute));
         _canExecute = canExecute;
     }
-
-    public RelayCommand(Action execute, Func<bool>? canExecute = null)
-        : this(_ => execute(), canExecute == null ? null : _ => canExecute()) { }
 
     public event EventHandler? CanExecuteChanged
     {
