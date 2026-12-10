@@ -12,25 +12,37 @@ namespace FinanceTracker;
 public class MainViewModel : ObservableObject
 {
     private readonly ObservableCollection<Transaction> _transactions = new();
+    private readonly ObservableCollection<string> _firms = new();
     private DateTime? _filterFrom;
     private DateTime? _filterTo;
     private string _searchText = string.Empty;
+    private string _newFirmName = string.Empty;
+    private string? _selectedFirm;
     private decimal _openingBalance;
     private bool _isDirty;
 
     public MainViewModel()
     {
         _transactions.CollectionChanged += TransactionsOnCollectionChanged;
+        _firms.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasFirms));
+            SaveFirms();
+        };
 
         FilteredTransactions = CollectionViewSource.GetDefaultView(_transactions);
         FilteredTransactions.Filter = obj => MatchesFilter((Transaction)obj);
 
+        LoadFirms();
+
         AddCommand = new RelayCommand(AddTransaction);
-        DuplicateCommand = new RelayCommand(DuplicateSelected, _ => SelectedTransaction != null);
-        DeleteCommand = new RelayCommand(DeleteSelected, _ => SelectedTransaction != null);
+        DuplicateCommand = new RelayCommand<object>(DuplicateSelected, () => SelectedTransaction != null);
+        DeleteCommand = new RelayCommand<object>(DeleteSelected, () => SelectedTransaction != null);
         ClearFiltersCommand = new RelayCommand(ClearFilters);
         SaveCsvCommand = new RelayCommand(() => ExportCsv(true));
         RecalculateCommand = new RelayCommand(RecalculateBalances);
+        AddFirmCommand = new RelayCommand(AddFirm);
+        RemoveFirmCommand = new RelayCommand<object>(RemoveSelectedFirm, () => SelectedFirm != null);
     }
 
     private void TransactionsOnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -62,6 +74,11 @@ public class MainViewModel : ObservableObject
 
     /// <summary>Отфильтрованное представление для грида.</summary>
     public ICollectionView FilteredTransactions { get; }
+
+    /// <summary>Справочник фирм-контрагентов (редактируется на вкладке «Фирмы», выбирается через ComboBox в гриде).</summary>
+    public ObservableCollection<string> Firms => _firms;
+
+    public bool HasFirms => _firms.Count > 0;
 
     private Transaction? _selectedTransaction;
     public Transaction? SelectedTransaction
@@ -131,11 +148,82 @@ public class MainViewModel : ObservableObject
     // ---------- Команды ----------
 
     public RelayCommand AddCommand { get; }
-    public RelayCommand DuplicateCommand { get; }
-    public RelayCommand DeleteCommand { get; }
+    public RelayCommand<object> DuplicateCommand { get; }
+    public RelayCommand<object> DeleteCommand { get; }
     public RelayCommand ClearFiltersCommand { get; }
     public RelayCommand SaveCsvCommand { get; }
     public RelayCommand RecalculateCommand { get; }
+    public RelayCommand AddFirmCommand { get; }
+    public RelayCommand<object> RemoveFirmCommand { get; }
+
+    // ---------- Справочник фирм ----------
+
+    /// <summary>Имя новой фирмы (связано с TextBox на вкладке «Фирмы»).</summary>
+    public string NewFirmName
+    {
+        get => _newFirmName;
+        set => SetProperty(ref _newFirmName, value ?? string.Empty);
+    }
+
+    /// <summary>Выбранная фирма в списке справочника.</summary>
+    public string? SelectedFirm
+    {
+        get => _selectedFirm;
+        set => SetProperty(ref _selectedFirm, value);
+    }
+
+    private void AddFirm()
+    {
+        var name = _newFirmName.Trim();
+        if (name.Length == 0) return;
+        if (_firms.Any(f => f.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        {
+            NewFirmName = string.Empty;
+            return;
+        }
+        // Вставляем с сохранением алфавитного порядка (у ObservableCollection нет Sort)
+        var index = 0;
+        while (index < _firms.Count && string.Compare(_firms[index], name, StringComparison.OrdinalIgnoreCase) < 0)
+            index++;
+        _firms.Insert(index, name);
+        NewFirmName = string.Empty;
+    }
+
+    private void RemoveSelectedFirm()
+    {
+        if (_selectedFirm == null) return;
+        _firms.Remove(_selectedFirm);
+        SelectedFirm = null;
+    }
+
+    private static string FirmsFilePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "FinanceTracker", "firms.csv");
+
+    private void LoadFirms()
+    {
+        try
+        {
+            if (!File.Exists(FirmsFilePath)) return;
+            foreach (var line in File.ReadAllLines(FirmsFilePath))
+            {
+                var name = line.Trim().Trim('"');
+                if (name.Length > 0 && !_firms.Contains(name))
+                    _firms.Add(name);
+            }
+        }
+        catch { /* справочник не критичен — начинаем пустой */ }
+    }
+
+    private void SaveFirms()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FirmsFilePath)!);
+            File.WriteAllText(FirmsFilePath, string.Join(Environment.NewLine, _firms), new UTF8Encoding(true));
+        }
+        catch { /* игнорируем ошибки записи справочника */ }
+    }
 
     private void AddTransaction()
     {

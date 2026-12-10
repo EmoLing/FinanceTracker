@@ -8,6 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FinanceTracker</AssemblyName>
     <RootNamespace>FinanceTracker</RootNamespace>
+    <!-- Позволяет собирать проект и на не-Windows (CI); на Windows игнорируется -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
 
 </Project>
